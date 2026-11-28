@@ -1,1 +1,474 @@
+# Tap counter: the whole Android app in one file.
+# Save this file in your GitHub repository as .github/workflows/build.yml
+# GitHub then builds the app and publishes TapCounter.apk under Releases.
+# The maximum tap count is the TAP_LIMIT number below.
+name: Build APK
 
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # The counter stops at this many taps.
+  # To change it, edit the number and commit: GitHub builds a new APK.
+  TAP_LIMIT: '510'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Prepare Android SDK
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
+
+      - name: Write the app project
+        run: |
+          cat > settings.gradle.kts <<'TAPCOUNTER_EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "TapCounter"
+          include(":app")
+          TAPCOUNTER_EOF
+          cat > build.gradle.kts <<'TAPCOUNTER_EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          TAPCOUNTER_EOF
+          cat > gradle.properties <<'TAPCOUNTER_EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          TAPCOUNTER_EOF
+          mkdir -p app
+          cat > app/build.gradle.kts <<'TAPCOUNTER_EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.example.tapcounter"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.example.tapcounter"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          TAPCOUNTER_EOF
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'TAPCOUNTER_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:label="Tap counter"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".OverlayService"
+                      android:exported="false"
+                      android:foregroundServiceType="specialUse">
+                      <property
+                          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="floating_tap_counter" />
+                  </service>
+              </application>
+          </manifest>
+          TAPCOUNTER_EOF
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'TAPCOUNTER_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          TAPCOUNTER_EOF
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'TAPCOUNTER_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#22272A"
+                  android:pathData="M0,0h108v108h-108z" />
+          </vector>
+          TAPCOUNTER_EOF
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'TAPCOUNTER_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:pathData="M30,54 a24,24 0 1 0 48,0 a24,24 0 1 0 -48,0"
+                  android:strokeColor="#121516"
+                  android:strokeWidth="7" />
+              <path
+                  android:pathData="M54,30 A24,24 0 1 1 30,54"
+                  android:strokeColor="#E3B04B"
+                  android:strokeWidth="7"
+                  android:strokeLineCap="round" />
+              <path
+                  android:fillColor="#F1EEE6"
+                  android:pathData="M44,51h20v6h-20z M51,44h6v20h-6z" />
+          </vector>
+          TAPCOUNTER_EOF
+          mkdir -p app/src/main/java/com/example/tapcounter
+          cat > app/src/main/java/com/example/tapcounter/MainActivity.kt <<'TAPCOUNTER_EOF'
+          package com.example.tapcounter
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.content.res.ColorStateList
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.graphics.drawable.RippleDrawable
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.util.TypedValue
+          import android.view.Gravity
+          import android.widget.LinearLayout
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+
+              private lateinit var action: TextView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  window.statusBarColor = GRAPHITE
+                  window.navigationBarColor = GRAPHITE
+
+                  if (Build.VERSION.SDK_INT >= 33 &&
+                      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                  ) {
+                      requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+                  }
+
+                  val density = resources.displayMetrics.density
+                  fun dp(v: Int) = (v * density).toInt()
+                  fun text(t: String, sp: Float, color: Int, family: String, style: Int = Typeface.NORMAL) =
+                      TextView(this).apply {
+                          text = t
+                          setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+                          setTextColor(color)
+                          typeface = Typeface.create(family, style)
+                      }
+
+                  val hint = if (BUBBLE_TAP_COUNTS) {
+                      "Tap the small icon to add one. Press and hold it to open the full view."
+                  } else {
+                      "Tap the small icon to open the full view."
+                  }
+                  val title = text("Tap counter", 36f, FACE, "sans-serif-condensed", Typeface.BOLD)
+                  val body = text(
+                      "A floating counter for taps from 1 to ${indian(MAX_COUNT)}. It stays on top of other apps. $hint",
+                      16f, MUTED, "sans-serif"
+                  ).apply { setLineSpacing(0f, 1.15f) }
+
+                  action = text("", 18f, INK, "sans-serif-medium").apply {
+                      gravity = Gravity.CENTER
+                      background = RippleDrawable(
+                          ColorStateList.valueOf(0x33000000),
+                          GradientDrawable().apply {
+                              setColor(KEY)
+                              cornerRadius = dp(20).toFloat()
+                          },
+                          null
+                      )
+                      setOnClickListener { onAction() }
+                  }
+
+                  setContentView(LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setBackgroundColor(GRAPHITE)
+                      setPadding(dp(28), dp(72), dp(28), dp(56))
+                      addView(title)
+                      addView(body, LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply { topMargin = dp(12) })
+                      addView(action, LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, dp(64)
+                      ).apply { topMargin = dp(32) })
+                  })
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  action.text = if (Settings.canDrawOverlays(this)) "Start counter" else "Allow display over other apps"
+              }
+
+              private fun onAction() {
+                  if (Settings.canDrawOverlays(this)) {
+                      startForegroundService(Intent(this, OverlayService::class.java))
+                      finish()
+                  } else {
+                      startActivity(
+                          Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                      )
+                  }
+              }
+          }
+          TAPCOUNTER_EOF
+          mkdir -p app/src/main/java/com/example/tapcounter
+          cat > app/src/main/java/com/example/tapcounter/OverlayService.kt <<'TAPCOUNTER_EOF'
+          package com.example.tapcounter
+
+          import android.animation.ValueAnimator
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.content.SharedPreferences
+          import android.content.pm.ServiceInfo
+          import android.content.res.ColorStateList
+          import android.content.res.Configuration
+          import android.graphics.Canvas
+          import android.graphics.Paint
+          import android.graphics.PixelFormat
+          import android.graphics.RectF
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.graphics.drawable.Icon
+          import android.graphics.drawable.RippleDrawable
+          import android.os.Build
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.provider.Settings
+          import android.util.TypedValue
+          import android.view.Gravity
+          import android.view.HapticFeedbackConstants
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.ViewConfiguration
+          import android.view.ViewGroup
+          import android.view.WindowManager
+          import android.view.animation.DecelerateInterpolator
+          import android.widget.FrameLayout
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import java.util.Locale
+          import kotlin.math.hypot
+          import kotlin.math.max
+          import kotlin.math.min
+          import kotlin.math.roundToInt
+
+          /** The counter stops here. */
+          const val MAX_COUNT = 510
+
+          /**
+           * true  = tap the minimised icon to add one, press and hold it to open the full view.
+           * false = tap the minimised icon to open the full view.
+           */
+          const val BUBBLE_TAP_COUNTS = true
+
+          // Tally-counter palette: graphite body, recessed wells, pale steel key, brass progress.
+          internal val GRAPHITE = 0xFF22272A.toInt()
+          internal val WELL = 0xFF121516.toInt()
+          internal val KEY = 0xFFECEFEF.toInt()
+          internal val INK = 0xFF1A1E20.toInt()
+          internal val FACE = 0xFFF1EEE6.toInt()
+          internal val BRASS = 0xFFE3B04B.toInt()
+          internal val MUTED = 0xFF8E999C.toInt()
+          internal val CORAL = 0xFFE5735F.toInt()
+          private const val HAIRLINE = 0x1FFFFFFF
+
+          /** 125000 -> "1,25,000" */
+          internal fun indian(n: Int): String {
+              val s = n.toString()
+              if (s.length <= 3) return s
+              val head = s.dropLast(3).reversed().chunked(2).joinToString(",").reversed()
+              return "$head,${s.takeLast(3)}"
+          }
+
+          private fun compact(n: Int): String = when {
+              n < 1_000 -> "$n"
+              n < 10_000 -> String.format(Locale.US, "%.1fk", (n / 100) / 10f)
+              else -> "${n / 1_000}k"
+          }
+
+          /** Minimised state: round icon with a progress ring and the running count. */
+          private class BubbleView(c: Context) : View(c) {
+              private val dm = c.resources.displayMetrics
+              private val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GRAPHITE }
+              private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  style = Paint.Style.STROKE
+                  strokeWidth = 4 * dm.density
+                  strokeCap = Paint.Cap.ROUND
+              }
+              private val digits = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = FACE
+                  textAlign = Paint.Align.CENTER
+                  typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                  textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15f, dm)
+              }
+              private val box = RectF()
+              private var progress = 0f
+              private var label = "0"
+
+              fun show(p: Float, text: String) {
+                  progress = p
+                  label = text
+                  invalidate()
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  val cx = width / 2f
+                  val cy = height / 2f
+                  canvas.drawCircle(cx, cy, min(cx, cy), disc)
+                  val inset = ring.strokeWidth / 2 + 3 * dm.density
+                  box.set(inset, inset, width - inset, height - inset)
+                  ring.color = WELL
+                  canvas.drawArc(box, 0f, 360f, false, ring)
+                  if (progress > 0f) {
+                      ring.color = BRASS
+                      canvas.drawArc(box, -90f, 360f * progress, false, ring)
+                  }
+                  canvas.drawText(label, cx, cy - (digits.ascent() + digits.descent()) / 2, digits)
+              }
+          }
+
+          /** Expanded state: flat progress channel filled in brass. */
+          private class BarView(c: Context) : View(c) {
+              private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = WELL }
+              private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BRASS }
+              private var shown = 0f
+              private var anim: ValueAnimator? = null
+
+              fun setProgress(p: Float, animate: Boolean = true) {
+                  anim?.cancel()
+                  if (!animate) {
+                      shown = p
+                      invalidate()
+                      return
+                  }
+                  anim = ValueAnimator.ofFloat(shown, p).apply {
+                      duration = 160
+                      addUpdateListener {
+                          shown = it.animatedValue as Float
+                          invalidate()
+                      }
+                      start()
+                  }
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  canvas.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, track)
+                  if (shown > 0f) canvas.drawRoundRect(0f, 0f, max(w * shown, h), h, h / 2, h / 2, fill)
+              }
+          }
+
+          class OverlayService : Service() {
+
+              private lateinit var wm: WindowManager
+              private lateinit var prefs: SharedPreferences
+              private lateinit var root: FrameLayout
+              private lateinit var panel: LinearLayout
+              private lateinit var bubble: BubbleView
+              private lateinit var bar: BarView
+              private lateinit var countView: TextView
+              private lateinit var leftView: TextView
+              private lateinit var percentView: TextView
+              private lateinit var keyView: TextView
+              private lateinit var resetView: TextView
+
+              private val lp = WindowManager.LayoutParams(
+                  WRAP, WRAP,
+                  WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                  WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                  PixelFormat.TRANSLUCENT
+              ).apply { gravity = Gravity.TOP or Gravity.START }
+
+              private val ui = Handler(Looper.getMainLooper())
+              private var count = 0
+              private var expanded = true
+              private var atRight = true
+              private var armed = false
+              private var winW = 0
+              private var winH = 0
+              private var slide: ValueAnimator? = null
+
+              private val disarm = Runnable {
+                  armed = false
+                  resetView.text = "Reset"
+                  resetView.setTextColor(MUTED)
+              }
+
+              private val pressFeel = View.OnTouchListener { v, e ->
+                  when (e.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(70).start()
+                      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                          v.animate().scaleX
