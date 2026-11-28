@@ -1,5 +1,5 @@
 # Tap counter: the whole Android app in one file.
-# On GitHub, this file must be named .github/workflows/tapcounter.yml
+# Save this file in your GitHub repository as .github/workflows/build.yml
 # GitHub then builds the app and publishes TapCounter.apk under Releases.
 name: Build APK
 
@@ -40,7 +40,7 @@ jobs:
         run: |
           printf '%s' "$APP_B64" | base64 -d > app.tgz || true
           if [ "$(sha256sum app.tgz | cut -d' ' -f1)" != "3a45c5c9abecf3787cfda8401ada7cb71077f5cc4bb2ce95b60009a56dc7fc83" ]; then
-            echo "::error::This file was not copied completely. Copy the whole file again, or upload it instead of pasting."
+            echo "::error::build.yml was not copied completely. Copy the whole file again, or upload it instead of pasting."
             exit 1
           fi
           tar xzf app.tgz
