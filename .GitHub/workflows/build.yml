@@ -1,7 +1,6 @@
 # Tap counter: the whole Android app in one file.
-# Save this file in your GitHub repository as .github/workflows/build.yml
+# On GitHub, this file must be named .github/workflows/tapcounter.yml
 # GitHub then builds the app and publishes TapCounter.apk under Releases.
-# The maximum tap count is the TAP_LIMIT number below.
 name: Build APK
 
 on:
@@ -37,438 +36,186 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
           "$SDKM" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
 
-      - name: Write the app project
+      - name: Unpack the app
         run: |
-          cat > settings.gradle.kts <<'TAPCOUNTER_EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-          rootProject.name = "TapCounter"
-          include(":app")
-          TAPCOUNTER_EOF
-          cat > build.gradle.kts <<'TAPCOUNTER_EOF'
-          plugins {
-              id("com.android.application") version "8.5.2" apply false
-              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
-          }
-          TAPCOUNTER_EOF
-          cat > gradle.properties <<'TAPCOUNTER_EOF'
-          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          android.nonTransitiveRClass=true
-          TAPCOUNTER_EOF
-          mkdir -p app
-          cat > app/build.gradle.kts <<'TAPCOUNTER_EOF'
-          plugins {
-              id("com.android.application")
-              id("org.jetbrains.kotlin.android")
-          }
+          printf '%s' "$APP_B64" | base64 -d > app.tgz || true
+          if [ "$(sha256sum app.tgz | cut -d' ' -f1)" != "3a45c5c9abecf3787cfda8401ada7cb71077f5cc4bb2ce95b60009a56dc7fc83" ]; then
+            echo "::error::This file was not copied completely. Copy the whole file again, or upload it instead of pasting."
+            exit 1
+          fi
+          tar xzf app.tgz
+          rm app.tgz
+          case "$TAP_LIMIT" in
+            ''|*[!0-9]*) echo "::error::TAP_LIMIT must be a whole number such as 510"; exit 1;;
+          esac
+          TAP_LIMIT=$((10#$TAP_LIMIT))
+          [ "$TAP_LIMIT" -ge 1 ] || { echo "::error::TAP_LIMIT must be at least 1"; exit 1; }
+          sed -i -E "s/^const val MAX_COUNT = [0-9_]+/const val MAX_COUNT = ${TAP_LIMIT}/" app/src/main/java/com/example/tapcounter/OverlayService.kt
+          grep "const val MAX_COUNT" app/src/main/java/com/example/tapcounter/OverlayService.kt
 
-          android {
-              namespace = "com.example.tapcounter"
-              compileSdk = 34
+      - name: Build the APK
+        run: |
+          gradle assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk TapCounter.apk
 
-              defaultConfig {
-                  applicationId = "com.example.tapcounter"
-                  minSdk = 26
-                  targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
-              }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TapCounter-apk
+          path: TapCounter.apk
 
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          }
-          TAPCOUNTER_EOF
-          mkdir -p app/src/main
-          cat > app/src/main/AndroidManifest.xml <<'TAPCOUNTER_EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "build-${{ github.run_number }}-${{ github.run_attempt }}" TapCounter.apk \
+            --title "Tap counter build ${{ github.run_number }}" \
+            --notes "Download TapCounter.apk below and install it."
 
-              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-              <application
-                  android:allowBackup="true"
-                  android:icon="@mipmap/ic_launcher"
-                  android:label="Tap counter"
-                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
-
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-
-                  <service
-                      android:name=".OverlayService"
-                      android:exported="false"
-                      android:foregroundServiceType="specialUse">
-                      <property
-                          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                          android:value="floating_tap_counter" />
-                  </service>
-              </application>
-          </manifest>
-          TAPCOUNTER_EOF
-          mkdir -p app/src/main/res/mipmap-anydpi-v26
-          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'TAPCOUNTER_EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-              <background android:drawable="@drawable/ic_launcher_background" />
-              <foreground android:drawable="@drawable/ic_launcher_foreground" />
-          </adaptive-icon>
-          TAPCOUNTER_EOF
-          mkdir -p app/src/main/res/drawable
-          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'TAPCOUNTER_EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="108dp"
-              android:height="108dp"
-              android:viewportWidth="108"
-              android:viewportHeight="108">
-              <path
-                  android:fillColor="#22272A"
-                  android:pathData="M0,0h108v108h-108z" />
-          </vector>
-          TAPCOUNTER_EOF
-          mkdir -p app/src/main/res/drawable
-          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'TAPCOUNTER_EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="108dp"
-              android:height="108dp"
-              android:viewportWidth="108"
-              android:viewportHeight="108">
-              <path
-                  android:pathData="M30,54 a24,24 0 1 0 48,0 a24,24 0 1 0 -48,0"
-                  android:strokeColor="#121516"
-                  android:strokeWidth="7" />
-              <path
-                  android:pathData="M54,30 A24,24 0 1 1 30,54"
-                  android:strokeColor="#E3B04B"
-                  android:strokeWidth="7"
-                  android:strokeLineCap="round" />
-              <path
-                  android:fillColor="#F1EEE6"
-                  android:pathData="M44,51h20v6h-20z M51,44h6v20h-6z" />
-          </vector>
-          TAPCOUNTER_EOF
-          mkdir -p app/src/main/java/com/example/tapcounter
-          cat > app/src/main/java/com/example/tapcounter/MainActivity.kt <<'TAPCOUNTER_EOF'
-          package com.example.tapcounter
-
-          import android.Manifest
-          import android.app.Activity
-          import android.content.Intent
-          import android.content.pm.PackageManager
-          import android.content.res.ColorStateList
-          import android.graphics.Typeface
-          import android.graphics.drawable.GradientDrawable
-          import android.graphics.drawable.RippleDrawable
-          import android.net.Uri
-          import android.os.Build
-          import android.os.Bundle
-          import android.provider.Settings
-          import android.util.TypedValue
-          import android.view.Gravity
-          import android.widget.LinearLayout
-          import android.widget.TextView
-
-          class MainActivity : Activity() {
-
-              private lateinit var action: TextView
-
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  window.statusBarColor = GRAPHITE
-                  window.navigationBarColor = GRAPHITE
-
-                  if (Build.VERSION.SDK_INT >= 33 &&
-                      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                  ) {
-                      requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-                  }
-
-                  val density = resources.displayMetrics.density
-                  fun dp(v: Int) = (v * density).toInt()
-                  fun text(t: String, sp: Float, color: Int, family: String, style: Int = Typeface.NORMAL) =
-                      TextView(this).apply {
-                          text = t
-                          setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-                          setTextColor(color)
-                          typeface = Typeface.create(family, style)
-                      }
-
-                  val hint = if (BUBBLE_TAP_COUNTS) {
-                      "Tap the small icon to add one. Press and hold it to open the full view."
-                  } else {
-                      "Tap the small icon to open the full view."
-                  }
-                  val title = text("Tap counter", 36f, FACE, "sans-serif-condensed", Typeface.BOLD)
-                  val body = text(
-                      "A floating counter for taps from 1 to ${indian(MAX_COUNT)}. It stays on top of other apps. $hint",
-                      16f, MUTED, "sans-serif"
-                  ).apply { setLineSpacing(0f, 1.15f) }
-
-                  action = text("", 18f, INK, "sans-serif-medium").apply {
-                      gravity = Gravity.CENTER
-                      background = RippleDrawable(
-                          ColorStateList.valueOf(0x33000000),
-                          GradientDrawable().apply {
-                              setColor(KEY)
-                              cornerRadius = dp(20).toFloat()
-                          },
-                          null
-                      )
-                      setOnClickListener { onAction() }
-                  }
-
-                  setContentView(LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      gravity = Gravity.CENTER_VERTICAL
-                      setBackgroundColor(GRAPHITE)
-                      setPadding(dp(28), dp(72), dp(28), dp(56))
-                      addView(title)
-                      addView(body, LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                      ).apply { topMargin = dp(12) })
-                      addView(action, LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT, dp(64)
-                      ).apply { topMargin = dp(32) })
-                  })
-              }
-
-              override fun onResume() {
-                  super.onResume()
-                  action.text = if (Settings.canDrawOverlays(this)) "Start counter" else "Allow display over other apps"
-              }
-
-              private fun onAction() {
-                  if (Settings.canDrawOverlays(this)) {
-                      startForegroundService(Intent(this, OverlayService::class.java))
-                      finish()
-                  } else {
-                      startActivity(
-                          Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-                      )
-                  }
-              }
-          }
-          TAPCOUNTER_EOF
-          mkdir -p app/src/main/java/com/example/tapcounter
-          cat > app/src/main/java/com/example/tapcounter/OverlayService.kt <<'TAPCOUNTER_EOF'
-          package com.example.tapcounter
-
-          import android.animation.ValueAnimator
-          import android.app.Notification
-          import android.app.NotificationChannel
-          import android.app.NotificationManager
-          import android.app.PendingIntent
-          import android.app.Service
-          import android.content.Context
-          import android.content.Intent
-          import android.content.SharedPreferences
-          import android.content.pm.ServiceInfo
-          import android.content.res.ColorStateList
-          import android.content.res.Configuration
-          import android.graphics.Canvas
-          import android.graphics.Paint
-          import android.graphics.PixelFormat
-          import android.graphics.RectF
-          import android.graphics.Typeface
-          import android.graphics.drawable.GradientDrawable
-          import android.graphics.drawable.Icon
-          import android.graphics.drawable.RippleDrawable
-          import android.os.Build
-          import android.os.Handler
-          import android.os.IBinder
-          import android.os.Looper
-          import android.provider.Settings
-          import android.util.TypedValue
-          import android.view.Gravity
-          import android.view.HapticFeedbackConstants
-          import android.view.MotionEvent
-          import android.view.View
-          import android.view.ViewConfiguration
-          import android.view.ViewGroup
-          import android.view.WindowManager
-          import android.view.animation.DecelerateInterpolator
-          import android.widget.FrameLayout
-          import android.widget.LinearLayout
-          import android.widget.TextView
-          import java.util.Locale
-          import kotlin.math.hypot
-          import kotlin.math.max
-          import kotlin.math.min
-          import kotlin.math.roundToInt
-
-          /** The counter stops here. */
-          const val MAX_COUNT = 510
-
-          /**
-           * true  = tap the minimised icon to add one, press and hold it to open the full view.
-           * false = tap the minimised icon to open the full view.
-           */
-          const val BUBBLE_TAP_COUNTS = true
-
-          // Tally-counter palette: graphite body, recessed wells, pale steel key, brass progress.
-          internal val GRAPHITE = 0xFF22272A.toInt()
-          internal val WELL = 0xFF121516.toInt()
-          internal val KEY = 0xFFECEFEF.toInt()
-          internal val INK = 0xFF1A1E20.toInt()
-          internal val FACE = 0xFFF1EEE6.toInt()
-          internal val BRASS = 0xFFE3B04B.toInt()
-          internal val MUTED = 0xFF8E999C.toInt()
-          internal val CORAL = 0xFFE5735F.toInt()
-          private const val HAIRLINE = 0x1FFFFFFF
-
-          /** 125000 -> "1,25,000" */
-          internal fun indian(n: Int): String {
-              val s = n.toString()
-              if (s.length <= 3) return s
-              val head = s.dropLast(3).reversed().chunked(2).joinToString(",").reversed()
-              return "$head,${s.takeLast(3)}"
-          }
-
-          private fun compact(n: Int): String = when {
-              n < 1_000 -> "$n"
-              n < 10_000 -> String.format(Locale.US, "%.1fk", (n / 100) / 10f)
-              else -> "${n / 1_000}k"
-          }
-
-          /** Minimised state: round icon with a progress ring and the running count. */
-          private class BubbleView(c: Context) : View(c) {
-              private val dm = c.resources.displayMetrics
-              private val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GRAPHITE }
-              private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                  style = Paint.Style.STROKE
-                  strokeWidth = 4 * dm.density
-                  strokeCap = Paint.Cap.ROUND
-              }
-              private val digits = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                  color = FACE
-                  textAlign = Paint.Align.CENTER
-                  typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-                  textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15f, dm)
-              }
-              private val box = RectF()
-              private var progress = 0f
-              private var label = "0"
-
-              fun show(p: Float, text: String) {
-                  progress = p
-                  label = text
-                  invalidate()
-              }
-
-              override fun onDraw(canvas: Canvas) {
-                  val cx = width / 2f
-                  val cy = height / 2f
-                  canvas.drawCircle(cx, cy, min(cx, cy), disc)
-                  val inset = ring.strokeWidth / 2 + 3 * dm.density
-                  box.set(inset, inset, width - inset, height - inset)
-                  ring.color = WELL
-                  canvas.drawArc(box, 0f, 360f, false, ring)
-                  if (progress > 0f) {
-                      ring.color = BRASS
-                      canvas.drawArc(box, -90f, 360f * progress, false, ring)
-                  }
-                  canvas.drawText(label, cx, cy - (digits.ascent() + digits.descent()) / 2, digits)
-              }
-          }
-
-          /** Expanded state: flat progress channel filled in brass. */
-          private class BarView(c: Context) : View(c) {
-              private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = WELL }
-              private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BRASS }
-              private var shown = 0f
-              private var anim: ValueAnimator? = null
-
-              fun setProgress(p: Float, animate: Boolean = true) {
-                  anim?.cancel()
-                  if (!animate) {
-                      shown = p
-                      invalidate()
-                      return
-                  }
-                  anim = ValueAnimator.ofFloat(shown, p).apply {
-                      duration = 160
-                      addUpdateListener {
-                          shown = it.animatedValue as Float
-                          invalidate()
-                      }
-                      start()
-                  }
-              }
-
-              override fun onDraw(canvas: Canvas) {
-                  val w = width.toFloat()
-                  val h = height.toFloat()
-                  canvas.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, track)
-                  if (shown > 0f) canvas.drawRoundRect(0f, 0f, max(w * shown, h), h, h / 2, h / 2, fill)
-              }
-          }
-
-          class OverlayService : Service() {
-
-              private lateinit var wm: WindowManager
-              private lateinit var prefs: SharedPreferences
-              private lateinit var root: FrameLayout
-              private lateinit var panel: LinearLayout
-              private lateinit var bubble: BubbleView
-              private lateinit var bar: BarView
-              private lateinit var countView: TextView
-              private lateinit var leftView: TextView
-              private lateinit var percentView: TextView
-              private lateinit var keyView: TextView
-              private lateinit var resetView: TextView
-
-              private val lp = WindowManager.LayoutParams(
-                  WRAP, WRAP,
-                  WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                  WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                  PixelFormat.TRANSLUCENT
-              ).apply { gravity = Gravity.TOP or Gravity.START }
-
-              private val ui = Handler(Looper.getMainLooper())
-              private var count = 0
-              private var expanded = true
-              private var atRight = true
-              private var armed = false
-              private var winW = 0
-              private var winH = 0
-              private var slide: ValueAnimator? = null
-
-              private val disarm = Runnable {
-                  armed = false
-                  resetView.text = "Reset"
-                  resetView.setTextColor(MUTED)
-              }
-
-              private val pressFeel = View.OnTouchListener { v, e ->
-                  when (e.actionMasked) {
-                      MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(70).start()
-                      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                          v.animate().scaleX
+    # Everything below is the app itself, stored in packed form. Do not edit it.
+    env:
+      APP_B64: |
+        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
+        
